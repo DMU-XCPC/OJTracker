@@ -1,6 +1,8 @@
 package sqlite
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -21,13 +23,31 @@ func BindAccount(db *gorm.DB, binding Account) error {
 		if err := RequireUser(tx, binding.UserID); err != nil {
 			return err
 		}
+		var existing Account
+		err := tx.Select("handle").Where("user_id = ? AND platform = ?", binding.UserID, binding.Platform).Take(&existing).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		handleChanged := err == nil && existing.Handle != binding.Handle
 		// 仅在账号名变化时替换版本和快照，重复绑定同一账号保留已有资料。
 		replaceChangedHandle := clause.OnConflict{
 			Columns:   []clause.Column{{Name: "user_id"}, {Name: "platform"}},
 			DoUpdates: clause.AssignmentColumns([]string{"handle", "revision", "profile", "updated_at", "last_error"}),
 			Where:     clause.Where{Exprs: []clause.Expression{gorm.Expr("accounts.handle <> excluded.handle")}},
 		}
-		return tx.Clauses(replaceChangedHandle).Create(&binding).Error
+		if err := tx.Clauses(replaceChangedHandle).Create(&binding).Error; err != nil {
+			return err
+		}
+		// 更换账号时同步清理旧账号的题目完成状态缓存。
+		if handleChanged {
+			if err := tx.Where("user_id = ? AND platform = ?", binding.UserID, binding.Platform).Delete(&ProblemStatus{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("user_id = ? AND platform = ?", binding.UserID, binding.Platform).Delete(&ProblemSync{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

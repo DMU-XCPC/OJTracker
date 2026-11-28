@@ -12,6 +12,7 @@ import (
 	"ojtracker/platform"
 	"ojtracker/platform/atcoder"
 	"ojtracker/platform/codeforces"
+	"ojtracker/platform/problem"
 )
 
 // Updater 持有定时和手动刷新共享的客户端、请求令牌与间隔。
@@ -42,7 +43,7 @@ func (s *Updater) Refresh(ctx context.Context, uid string) (map[string]string, e
 	// 逐个更新；数据库故障终止本轮，单个绑定失败后继续处理其他项。
 	out := map[string]string{}
 	for _, b := range bindings {
-		msg, e := s.update(ctx, b)
+		msg, e := s.updateProfile(ctx, b)
 		if e != nil {
 			return nil, e
 		}
@@ -50,29 +51,45 @@ func (s *Updater) Refresh(ctx context.Context, uid string) (map[string]string, e
 		if msg != "" {
 			out[b.UserID+"/"+b.Platform] = msg
 		}
+		pmsg, e := s.updateProblems(ctx, b)
+		if e != nil {
+			return nil, e
+		}
+		if pmsg != "" {
+			out[b.UserID+"/"+b.Platform+"/problems"] = pmsg
+		}
 	}
 	return out, nil
 }
 
-func (s *Updater) update(ctx context.Context, b sqlite.Account) (string, error) {
+func (s *Updater) acquireGate(ctx context.Context) (func(), error) {
 	// 等待全局刷新令牌，调用方取消时提前退出。
 	select {
 	case s.gate <- struct{}{}:
 	case <-ctx.Done():
-		return "", ctx.Err()
+		return nil, ctx.Err()
 	}
-	// 手动刷新和定时任务共用 gate；持有它的任务才能读写下次请求时间。
-	defer func() { <-s.gate }()
 	// 等待请求间隔期间也响应取消。
 	if d := time.Until(s.next); d > 0 {
 		select {
 		case <-time.After(d):
 		case <-ctx.Done():
-			return "", ctx.Err()
+			<-s.gate
+			return nil, ctx.Err()
 		}
 	}
 	// 按请求开始时间计算下一次允许访问上游的时间。
 	s.next = time.Now().Add(s.spacing)
+	return func() { <-s.gate }, nil
+}
+
+func (s *Updater) updateProfile(ctx context.Context, b sqlite.Account) (string, error) {
+	release, err := s.acquireGate(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
 	var raw []byte
 	var e error
 	switch b.Platform {
@@ -114,4 +131,66 @@ func (s *Updater) update(ctx context.Context, b sqlite.Account) (string, error) 
 		return "binding changed", nil
 	}
 	return msg, nil
+}
+
+func (s *Updater) updateProblems(ctx context.Context, b sqlite.Account) (string, error) {
+	release, err := s.acquireGate(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+
+	var fetched []problem.Status
+	var e error
+	switch b.Platform {
+	case "codeforces":
+		fetched, e = s.clients.Codeforces.FetchProblemStatuses(ctx, b.Handle)
+	case "atcoder":
+		fetched, e = s.clients.AtCoder.FetchProblemStatuses(ctx, b.Handle)
+	default:
+		return "", fmt.Errorf("unknown stored platform %q", b.Platform)
+	}
+
+	if e != nil {
+		msg := e.Error()
+		updated, err := sqlite.RecordProblemSyncError(s.db.WithContext(ctx), b, msg)
+		if err != nil {
+			return "", err
+		}
+		if !updated {
+			return "binding changed", nil
+		}
+		return msg, nil
+	}
+
+	rows := make([]sqlite.ProblemStatus, 0, len(fetched))
+	for _, st := range fetched {
+		row := sqlite.ProblemStatus{
+			UserID:      b.UserID,
+			Platform:    b.Platform,
+			ProblemID:   st.ProblemID,
+			Status:      st.Status,
+			Attempts:    st.Attempts,
+			LastVerdict: st.LastVerdict,
+		}
+		if st.SolvedAt != nil {
+			t := st.SolvedAt.UTC().Format(time.RFC3339)
+			row.SolvedAt = &t
+		}
+		if st.LastSubmittedAt != nil {
+			t := st.LastSubmittedAt.UTC().Format(time.RFC3339)
+			row.LastSubmittedAt = &t
+		}
+		rows = append(rows, row)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	updated, err := sqlite.ReplaceProblemStatuses(s.db.WithContext(ctx), b, rows, now)
+	if err != nil {
+		return "", err
+	}
+	if !updated {
+		return "binding changed", nil
+	}
+	return "", nil
 }

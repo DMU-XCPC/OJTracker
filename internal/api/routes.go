@@ -29,6 +29,9 @@ func NewHandler(db *gorm.DB, updater *refresh.Updater) http.Handler {
 	m.HandleFunc("GET /users/{id}/accounts/{platform}", s.account)
 	m.HandleFunc("PUT /users/{id}/accounts/{platform}", s.bind)
 	m.HandleFunc("DELETE /users/{id}/accounts/{platform}", s.unbind)
+	// 注册平台题目完成状态查询路由。
+	m.HandleFunc("GET /users/{id}/accounts/{platform}/problems", s.problems)
+	m.HandleFunc("GET /users/{id}/accounts/{platform}/problems/{problem_id}", s.problemStatus)
 	// 主动刷新作用于指定用户的全部绑定。
 	m.HandleFunc("POST /users/{id}/refresh", s.refreshUser)
 	return m

@@ -65,6 +65,72 @@ GET 请求体为空。成功响应为 `200 OK`。
 
 profile 来自 Codeforces 的 user.info。rank 和 maxRank 是当前和历史最高称号。两个以 TimeSeconds 结尾的字段使用 Unix 秒。个人资料和评级中的可选字段可为 null。
 
+## 查询题目完成状态
+
+题目完成状态来自 Codeforces 的 `user.status`，题目编号规范化为 `<contestId><index>`（例如 `1900A`、`4A`；无 `contestId` 时使用 `<problemsetName>:<index>`）。
+
+查询全部已提交题目的完成状态（支持 `?status=solved`、`?status=attempted` 或 `?ids=1900A,1900B`）：
+
+```sh
+curl -i "$base/users/$id/accounts/codeforces/problems?ids=1900A,1900B"
+```
+
+成功响应为 `200 OK`：
+
+```json
+{
+  "platform": "codeforces",
+  "handle": "cf_demo",
+  "solved_count": 1,
+  "attempted_count": 0,
+  "problems": [
+    {
+      "problem_id": "1900A",
+      "status": "solved",
+      "attempts": 2,
+      "last_verdict": "OK",
+      "solved_at": "2024-11-16T12:00:00Z",
+      "last_submitted_at": "2024-11-16T12:00:00Z"
+    },
+    {
+      "problem_id": "1900B",
+      "status": "unattempted",
+      "attempts": 0,
+      "last_verdict": null,
+      "solved_at": null,
+      "last_submitted_at": null
+    }
+  ],
+  "updated_at": "2025-01-02T01:02:04Z",
+  "last_error": null
+}
+```
+
+查询单道题目的完成状态：
+
+```sh
+curl -i "$base/users/$id/accounts/codeforces/problems/1900A"
+```
+
+成功响应为 `200 OK`：
+
+```json
+{
+  "platform": "codeforces",
+  "handle": "cf_demo",
+  "problem": {
+    "problem_id": "1900A",
+    "status": "solved",
+    "attempts": 2,
+    "last_verdict": "OK",
+    "solved_at": "2024-11-16T12:00:00Z",
+    "last_submitted_at": "2024-11-16T12:00:00Z"
+  },
+  "updated_at": "2025-01-02T01:02:04Z",
+  "last_error": null
+}
+```
+
 ## 解绑账号
 
 ```sh

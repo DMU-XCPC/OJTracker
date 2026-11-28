@@ -30,3 +30,33 @@ API 会去除名称首尾空白，要求名称非空且不超过 256 字节。�
 user_id 与 platform 构成复合主键，因此每位用户在每个平台最多绑定一个账号。外键配置为 ON DELETE CASCADE，删除用户时会级联删除其绑定和快照。
 
 profile 的约束为 `CHECK(profile IS NULL OR json_valid(profile))`。数据库校验 JSON 格式，具体字段由各平台适配器定义。字段说明和响应示例见 [Codeforces 文档](platforms/codeforces.md) 与 [AtCoder 文档](platforms/atcoder.md)。
+
+## problem_statuses
+
+保存用户在各平台上已提交题目的完成状态快照。
+
+| 字段 | SQLite 类型 | 约束 | 含义 |
+|---|---|---|---|
+| user_id | TEXT | NOT NULL、复合外键 accounts(user_id, platform) | 所属用户 |
+| platform | TEXT | NOT NULL、复合外键 accounts(user_id, platform) | 平台标识（codeforces、atcoder） |
+| problem_id | TEXT | NOT NULL | 规范化后的平台题目编号（如 `1900A`、`abc380_a`） |
+| status | TEXT | NOT NULL、`CHECK(status IN ('solved','attempted'))` | 题目状态：`solved`（已通过）或 `attempted`（有提交但未通过） |
+| attempts | INTEGER | NOT NULL | 该题累计提交次数 |
+| last_verdict | TEXT | 可空 | 最近一次提交的评测结果（如 `OK`、`WRONG_ANSWER`、`AC`、`WA`） |
+| solved_at | TEXT | 可空 | 首次通过时间，采用 UTC RFC3339 格式 |
+| last_submitted_at | TEXT | 可空 | 最近一次提交时间，采用 UTC RFC3339 格式 |
+
+`(user_id, platform, problem_id)` 为复合主键。外键配置为 `ON DELETE CASCADE`，解绑账号或删除用户时自动清理；更换绑定账号时由事务同步清空旧缓存。
+
+## problem_syncs
+
+记录各绑定最近一次题目完成状态的同步时间与错误信息。
+
+| 字段 | SQLite 类型 | 约束 | 含义 |
+|---|---|---|---|
+| user_id | TEXT | NOT NULL、复合外键 accounts(user_id, platform) | 所属用户 |
+| platform | TEXT | NOT NULL、复合外键 accounts(user_id, platform) | 平台标识 |
+| updated_at | TEXT | 可空 | 最近一次成功同步时间，采用 UTC RFC3339Nano 格式 |
+| last_error | TEXT | 可空 | 最近一次同步的错误信息 |
+
+同步失败时保留已有 `problem_statuses` 与 `updated_at`，仅更新 `last_error`。
